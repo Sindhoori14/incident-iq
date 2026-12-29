@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { KeyRound, Plus, Webhook } from "lucide-react";
+import { KeyRound, Plus, Trash2, Webhook } from "lucide-react";
 import { apiRequest } from "../lib/api";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
-import type { Member, WebhookEndpoint } from "../types";
+import type { Member, OrgRole, WebhookEndpoint } from "../types";
 import { Button, Card, Input } from "../components/ui/Primitives";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 
 export const SettingsPage: React.FC = () => {
   const { user, activeRole, refreshUser } = useAuth();
@@ -17,8 +18,12 @@ export const SettingsPage: React.FC = () => {
   const [webhooks, setWebhooks] = useState<WebhookEndpoint[]>([]);
   const [hookName, setHookName] = useState("");
   const [latestHook, setLatestHook] = useState<WebhookEndpoint | null>(null);
+  const [confirmMember, setConfirmMember] = useState<Member | null>(null);
+  const [confirmHook, setConfirmHook] = useState<WebhookEndpoint | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const isAdmin = activeRole === "owner" || activeRole === "admin";
+  const isOwner = activeRole === "owner";
 
   useEffect(() => {
     apiRequest<Member[]>("/organizations/members").then(setMembers).catch(() => {});
@@ -54,6 +59,34 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const updateMemberRole = async (member: Member, nextRole: OrgRole) => {
+    try {
+      const updated = await apiRequest<Member>(`/organizations/members/${member.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ role: nextRole }),
+      });
+      setMembers((prev) => prev.map((m) => (m.id === member.id ? updated : m)));
+      notify(`Updated ${member.full_name} to ${nextRole}.`, "success");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to update role.", "error");
+    }
+  };
+
+  const removeMember = async () => {
+    if (!confirmMember) return;
+    setBusy(true);
+    try {
+      await apiRequest(`/organizations/members/${confirmMember.id}`, { method: "DELETE" });
+      setMembers((prev) => prev.filter((m) => m.id !== confirmMember.id));
+      notify(`Removed ${confirmMember.full_name}.`, "success");
+      setConfirmMember(null);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to remove member.", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const createHook = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -67,6 +100,21 @@ export const SettingsPage: React.FC = () => {
       notify("Webhook created.", "success");
     } catch (err) {
       notify(err instanceof Error ? err.message : "Webhook creation failed.", "error");
+    }
+  };
+
+  const deleteHook = async () => {
+    if (!confirmHook) return;
+    setBusy(true);
+    try {
+      await apiRequest(`/webhooks/${confirmHook.id}`, { method: "DELETE" });
+      setWebhooks((prev) => prev.filter((w) => w.id !== confirmHook.id));
+      notify(`Deleted webhook ${confirmHook.name}.`, "success");
+      setConfirmHook(null);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to delete webhook.", "error");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -108,17 +156,47 @@ export const SettingsPage: React.FC = () => {
       <Card>
         <h3 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">Team Members</h3>
         <div className="divide-y divide-slate-200 dark:divide-slate-800">
-          {members.map((m) => (
-            <div key={m.id} className="flex items-center justify-between py-2.5 text-xs">
-              <div>
-                <p className="font-medium text-slate-900 dark:text-slate-100">{m.full_name}</p>
-                <p className="text-slate-500">{m.email}</p>
+          {members.map((m) => {
+            const canEdit = isAdmin && (m.role !== "owner" || isOwner);
+            const canRemove = canEdit && m.user_id !== user?.id;
+            return (
+              <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-slate-900 dark:text-slate-100">{m.full_name}</p>
+                  <p className="truncate text-slate-500">{m.email}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {canEdit ? (
+                    <select
+                      aria-label={`Role for ${m.full_name}`}
+                      value={m.role}
+                      onChange={(e) => updateMemberRole(m, e.target.value as OrgRole)}
+                      className="rounded border border-slate-300 bg-transparent px-2 py-1 font-mono text-[11px] uppercase dark:border-slate-700"
+                    >
+                      {isOwner && <option value="owner">owner</option>}
+                      <option value="admin">admin</option>
+                      <option value="responder">responder</option>
+                      <option value="viewer">viewer</option>
+                    </select>
+                  ) : (
+                    <span className="rounded bg-slate-100 px-2 py-0.5 font-mono uppercase dark:bg-slate-800">
+                      {m.role}
+                    </span>
+                  )}
+                  {canRemove && (
+                    <button
+                      type="button"
+                      aria-label={`Remove ${m.full_name}`}
+                      onClick={() => setConfirmMember(m)}
+                      className="rounded p-1 text-slate-400 hover:bg-rose-500/10 hover:text-rose-500"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
-              <span className="rounded bg-slate-100 px-2 py-0.5 font-mono uppercase dark:bg-slate-800">
-                {m.role}
-              </span>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </Card>
 
@@ -144,20 +222,56 @@ export const SettingsPage: React.FC = () => {
         {latestHook?.ingest_path && (
           <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
             <p className="font-semibold text-emerald-600 dark:text-emerald-400">
-              New Webhook Ready
+              New Webhook Ready (Save Signing Secret Now)
             </p>
             <code className="mt-1 block break-all font-mono text-[11px]">{latestHook.ingest_path}</code>
+            {latestHook.signing_secret && (
+              <code className="mt-1 block break-all font-mono text-[11px] text-amber-700 dark:text-amber-300">
+                Secret: {latestHook.signing_secret}
+              </code>
+            )}
           </div>
         )}
         <div className="divide-y divide-slate-200 dark:divide-slate-800">
           {webhooks.map((w) => (
             <div key={w.id} className="flex items-center justify-between py-2 text-xs">
               <span className="font-medium">{w.name}</span>
-              <span className="font-mono text-slate-500">{w.signing_secret_preview}</span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-slate-500">{w.signing_secret_preview}</span>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    aria-label={`Delete webhook ${w.name}`}
+                    onClick={() => setConfirmHook(w)}
+                    className="rounded p-1 text-slate-400 hover:bg-rose-500/10 hover:text-rose-500"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(confirmMember)}
+        title="Remove Team Member"
+        description={`Remove ${confirmMember?.full_name || "this member"} from your workspace? They will lose access immediately.`}
+        confirmLabel="Remove"
+        busy={busy}
+        onCancel={() => setConfirmMember(null)}
+        onConfirm={removeMember}
+      />
+      <ConfirmDialog
+        open={Boolean(confirmHook)}
+        title="Delete Webhook Endpoint"
+        description={`Delete webhook "${confirmHook?.name || ""}"? Inbound alerts using its token will stop working immediately.`}
+        confirmLabel="Delete"
+        busy={busy}
+        onCancel={() => setConfirmHook(null)}
+        onConfirm={deleteHook}
+      />
     </div>
   );
 };
