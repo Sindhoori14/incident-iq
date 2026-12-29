@@ -18,10 +18,10 @@ from app.api import (
     organizations,
     postmortems,
     services,
-    status as status_api,
     users,
     webhooks,
 )
+from app.api import status as status_api
 from app.core.config import get_settings
 from app.core.database import Base, engine
 from app.core.exceptions import register_exception_handlers

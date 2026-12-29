@@ -8,21 +8,21 @@ from app.core.database import Base
 from app.models.identity import new_id, utcnow
 
 
-class ServiceHealth(str, enum.Enum):
+class ServiceHealth(enum.StrEnum):
     OPERATIONAL = "operational"
     DEGRADED = "degraded"
     PARTIAL_OUTAGE = "partial_outage"
     MAJOR_OUTAGE = "major_outage"
 
 
-class IncidentSeverity(str, enum.Enum):
+class IncidentSeverity(enum.StrEnum):
     SEV1 = "SEV-1"
     SEV2 = "SEV-2"
     SEV3 = "SEV-3"
     SEV4 = "SEV-4"
 
 
-class IncidentStatus(str, enum.Enum):
+class IncidentStatus(enum.StrEnum):
     INVESTIGATING = "investigating"
     IDENTIFIED = "identified"
     MONITORING = "monitoring"
@@ -30,7 +30,7 @@ class IncidentStatus(str, enum.Enum):
     REOPENED = "reopened"
 
 
-class TimelineEventType(str, enum.Enum):
+class TimelineEventType(enum.StrEnum):
     CREATED = "created"
     COMMENT = "comment"
     STATUS_CHANGE = "status_change"

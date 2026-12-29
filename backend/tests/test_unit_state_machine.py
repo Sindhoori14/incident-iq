@@ -1,5 +1,4 @@
 import pytest
-
 from app.core.exceptions import ValidationAppError
 from app.models.incident import IncidentStatus
 from app.services.state_machine import can_transition, validate_transition

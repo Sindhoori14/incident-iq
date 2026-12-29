@@ -16,7 +16,7 @@ def new_id() -> str:
     return str(uuid.uuid4())
 
 
-class OrgRole(str, enum.Enum):
+class OrgRole(enum.StrEnum):
     OWNER = "owner"
     ADMIN = "admin"
     RESPONDER = "responder"
