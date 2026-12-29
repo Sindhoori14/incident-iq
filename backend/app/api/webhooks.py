@@ -8,13 +8,13 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_membership, require_roles
 from app.core.database import get_db
 from app.core.exceptions import NotFoundError, UnauthorizedError
-from app.core.security import generate_opaque_token, hash_token
-from app.core.webhooks import verify_signature
+from app.core.security import generate_opaque_token
+from app.core.webhooks import decrypt_secret, encrypt_secret, is_timestamp_fresh, verify_signature
 from app.models.identity import Membership, OrgRole
-from app.models.incident import IncidentSeverity
+from app.models.incident import IncidentSeverity, Service
 from app.models.operations import WebhookEndpoint
 from app.schemas.incident import IncidentCreate, IncidentResponse
-from app.services import incident_service
+from app.services import audit_service, incident_service
 
 router = APIRouter(prefix="/webhooks", tags=["Webhooks"])
 
@@ -63,6 +63,16 @@ def create_webhook(
     membership: Membership = Depends(require_roles(OrgRole.OWNER, OrgRole.ADMIN)),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    if payload.service_id:
+        svc = db.scalar(
+            select(Service).where(
+                Service.id == payload.service_id,
+                Service.organization_id == membership.organization_id,
+            )
+        )
+        if not svc:
+            raise NotFoundError("Referenced service not found in this organization.")
+
     ingest_token = generate_opaque_token(24)
     raw_secret = generate_opaque_token(24)
     hook = WebhookEndpoint(
@@ -70,13 +80,22 @@ def create_webhook(
         service_id=payload.service_id,
         name=payload.name.strip(),
         ingest_token=ingest_token,
-        signing_secret_hash=hash_token(raw_secret),
+        signing_secret_hash=encrypt_secret(raw_secret),
         signing_secret_preview=f"{raw_secret[:6]}...{raw_secret[-4:]}",
         is_active=True,
     )
     db.add(hook)
     db.commit()
     db.refresh(hook)
+    audit_service.record_audit_event(
+        db,
+        organization_id=membership.organization_id,
+        actor_id=membership.user_id,
+        action="webhook.created",
+        resource_type="webhook",
+        resource_id=hook.id,
+        details={"name": hook.name},
+    )
     return {
         "id": hook.id,
         "name": hook.name,
@@ -104,8 +123,17 @@ def delete_webhook(
     )
     if not hook:
         raise NotFoundError("Webhook endpoint not found.")
+    hook_id = hook.id
     db.delete(hook)
     db.commit()
+    audit_service.record_audit_event(
+        db,
+        organization_id=membership.organization_id,
+        actor_id=membership.user_id,
+        action="webhook.deleted",
+        resource_type="webhook",
+        resource_id=hook_id,
+    )
 
 
 @router.post("/ingest/{ingest_token}", response_model=IncidentResponse, status_code=status.HTTP_201_CREATED)
@@ -114,6 +142,7 @@ async def ingest_alert(
     payload: WebhookAlertPayload,
     request: Request,
     x_webhook_signature: str | None = Header(default=None, alias="X-Webhook-Signature"),
+    x_webhook_timestamp: str | None = Header(default=None, alias="X-Webhook-Timestamp"),
     db: Session = Depends(get_db),
 ) -> IncidentResponse:
     hook = db.scalar(
@@ -125,11 +154,19 @@ async def ingest_alert(
     if not hook:
         raise NotFoundError("Webhook endpoint not found or disabled.")
 
-    if x_webhook_signature is not None:
-        raw_body = await request.body()
-        # Verify signature against stored hash when callers pass hashed test secret
-        if not verify_signature(hook.signing_secret_hash, raw_body, x_webhook_signature):
-            raise UnauthorizedError("Invalid webhook HMAC signature.")
+    if not x_webhook_signature or not x_webhook_timestamp:
+        raise UnauthorizedError("Missing required webhook signature or timestamp headers.")
+
+    if not is_timestamp_fresh(x_webhook_timestamp):
+        raise UnauthorizedError("Webhook timestamp is expired or outside allowed skew window.")
+
+    raw_secret = decrypt_secret(hook.signing_secret_hash)
+    if not raw_secret:
+        raise UnauthorizedError("Webhook signing secret could not be verified.")
+
+    raw_body = await request.body()
+    if not verify_signature(raw_secret, raw_body, x_webhook_signature, timestamp=x_webhook_timestamp):
+        raise UnauthorizedError("Invalid webhook HMAC signature.")
 
     inc = incident_service.create_incident(
         db,
