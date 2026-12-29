@@ -36,7 +36,17 @@ export function clearTokens(): void {
   localStorage.removeItem(REFRESH_KEY);
 }
 
+let inflightRefresh: Promise<boolean> | null = null;
+
 async function tryRefresh(): Promise<boolean> {
+  if (inflightRefresh) return inflightRefresh;
+  inflightRefresh = _executeRefresh().finally(() => {
+    inflightRefresh = null;
+  });
+  return inflightRefresh;
+}
+
+async function _executeRefresh(): Promise<boolean> {
   const refresh = getRefreshToken();
   if (!refresh) return false;
   try {
