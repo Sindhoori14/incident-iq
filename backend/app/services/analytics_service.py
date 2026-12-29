@@ -2,7 +2,7 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models.incident import Incident, IncidentSeverity, IncidentStatus, Service
@@ -70,15 +70,16 @@ def compute_daily_trends(db: Session, org_id: str, days: int = 14) -> list[dict[
         db.scalars(
             select(Incident).where(
                 Incident.organization_id == org_id,
-                Incident.created_at >= start,
+                or_(Incident.created_at >= start, Incident.resolved_at >= start),
             )
         ).all()
     )
     opened_map: dict[str, int] = defaultdict(int)
     resolved_map: dict[str, int] = defaultdict(int)
     for inc in incidents:
-        opened_map[_utc(inc.created_at).strftime("%Y-%m-%d")] += 1
-        if inc.resolved_at:
+        if _utc(inc.created_at) >= start:
+            opened_map[_utc(inc.created_at).strftime("%Y-%m-%d")] += 1
+        if inc.resolved_at and _utc(inc.resolved_at) >= start:
             resolved_map[_utc(inc.resolved_at).strftime("%Y-%m-%d")] += 1
 
     series: list[dict[str, Any]] = []

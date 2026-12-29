@@ -22,7 +22,8 @@ services:
       dockerfile: Dockerfile
     container_name: incidentiq-api
     env_file:
-      - .env.example
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-incidentiq}:${POSTGRES_PASSWORD:-incidentiq}@db:5432/${POSTGRES_DB:-incidentiq}
     ports:
