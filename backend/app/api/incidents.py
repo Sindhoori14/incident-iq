@@ -8,6 +8,7 @@ from app.models.incident import IncidentSeverity, IncidentStatus
 from app.schemas.incident import (
     IncidentCreate,
     IncidentResponse,
+    IncidentUpdate,
     PaginatedIncidentsResponse,
 )
 from app.services import incident_service
@@ -53,3 +54,37 @@ def create_incident(
 ) -> IncidentResponse:
     inc = incident_service.create_incident(db, membership.organization_id, payload, membership.user_id)
     return incident_service.serialize_incident(db, inc)
+
+
+@router.get("/{incident_id}", response_model=IncidentResponse)
+def get_incident(
+    incident_id: str,
+    membership: Membership = Depends(get_current_membership),
+    db: Session = Depends(get_db),
+) -> IncidentResponse:
+    inc = incident_service.get_incident_or_404(db, membership.organization_id, incident_id)
+    return incident_service.serialize_incident(db, inc)
+
+
+@router.patch("/{incident_id}", response_model=IncidentResponse)
+def update_incident(
+    incident_id: str,
+    payload: IncidentUpdate,
+    membership: Membership = Depends(require_roles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.RESPONDER)),
+    db: Session = Depends(get_db),
+) -> IncidentResponse:
+    inc = incident_service.update_incident(
+        db, membership.organization_id, incident_id, payload, membership.user_id
+    )
+    return incident_service.serialize_incident(db, inc)
+
+
+@router.delete("/{incident_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_incident(
+    incident_id: str,
+    membership: Membership = Depends(require_roles(OrgRole.OWNER, OrgRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> None:
+    inc = incident_service.get_incident_or_404(db, membership.organization_id, incident_id)
+    db.delete(inc)
+    db.commit()
