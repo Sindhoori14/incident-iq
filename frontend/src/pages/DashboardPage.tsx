@@ -20,6 +20,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const [trends, setTrends] = useState<TrendPoint[]>([]);
   const [recent, setRecent] = useState<Incident[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -32,10 +33,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         setTrends(tr);
         setRecent(inc.items);
       })
+      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load dashboard metrics."))
       .finally(() => setLoading(false));
   }, []);
 
   if (loading) return <Spinner label="Loading reliability metrics..." />;
+  if (error) {
+    return (
+      <Card>
+        <p role="alert" className="text-sm text-rose-500">{error}</p>
+      </Card>
+    );
+  }
   if (!overview) return null;
 
   const kpis = [

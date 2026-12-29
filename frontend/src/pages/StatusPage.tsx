@@ -18,15 +18,24 @@ export const StatusPage: React.FC = () => {
   const { activeOrgSlug } = useAuth();
   const [data, setData] = useState<PublicStatusPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!activeOrgSlug) return;
     apiRequest<PublicStatusPayload>(`/status/${activeOrgSlug}`)
       .then(setData)
+      .catch((err) => setError(err instanceof Error ? err.message : "Unable to load status page."))
       .finally(() => setLoading(false));
   }, [activeOrgSlug]);
 
   if (loading) return <Spinner />;
+  if (error) {
+    return (
+      <Card>
+        <p role="alert" className="text-sm text-rose-500">{error}</p>
+      </Card>
+    );
+  }
   if (!data) return null;
 
   return (
