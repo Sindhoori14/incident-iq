@@ -8,6 +8,7 @@ from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.core.security import hash_password
 from app.models.identity import Membership, OrgRole, User
 from app.schemas.auth import InviteMemberRequest, MemberResponse, UpdateMemberRoleRequest
+from app.services import audit_service
 
 router = APIRouter(prefix="/organizations", tags=["Organizations"])
 
@@ -72,6 +73,15 @@ def invite_member(
     db.add(new_mem)
     db.commit()
     db.refresh(new_mem)
+    audit_service.record_audit_event(
+        db,
+        organization_id=membership.organization_id,
+        actor_id=membership.user_id,
+        action="member.invited",
+        resource_type="membership",
+        resource_id=new_mem.id,
+        details={"email": user.email, "role": new_mem.role.value},
+    )
     return MemberResponse(
         id=new_mem.id,
         user_id=user.id,
@@ -100,9 +110,19 @@ def update_member_role(
         raise NotFoundError("Member not found in this organization.")
     if (target.role == OrgRole.OWNER or payload.role == OrgRole.OWNER) and membership.role != OrgRole.OWNER:
         raise ForbiddenError("Only owners can grant or modify the owner role.")
+    old_role = target.role.value
     target.role = payload.role
     db.commit()
     db.refresh(target)
+    audit_service.record_audit_event(
+        db,
+        organization_id=membership.organization_id,
+        actor_id=membership.user_id,
+        action="member.role_updated",
+        resource_type="membership",
+        resource_id=target.id,
+        details={"from": old_role, "to": target.role.value},
+    )
     user = db.get(User, target.user_id)
     assert user is not None
     return MemberResponse(
@@ -134,5 +154,14 @@ def remove_member(
         raise ForbiddenError("You cannot remove yourself from the organization.")
     if target.role == OrgRole.OWNER and membership.role != OrgRole.OWNER:
         raise ForbiddenError("Only owners can remove another owner.")
+    target_id = target.id
     db.delete(target)
     db.commit()
+    audit_service.record_audit_event(
+        db,
+        organization_id=membership.organization_id,
+        actor_id=membership.user_id,
+        action="member.removed",
+        resource_type="membership",
+        resource_id=target_id,
+    )

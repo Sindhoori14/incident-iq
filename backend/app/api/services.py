@@ -5,7 +5,7 @@ from app.api.deps import get_current_membership, require_roles
 from app.core.database import get_db
 from app.models.identity import Membership, OrgRole
 from app.schemas.service import ServiceCreate, ServiceResponse, ServiceUpdate
-from app.services import service_catalog
+from app.services import audit_service, service_catalog
 
 router = APIRouter(prefix="/services", tags=["Services"])
 
@@ -28,6 +28,15 @@ def create_service(
     db: Session = Depends(get_db),
 ) -> ServiceResponse:
     svc = service_catalog.create_service(db, membership.organization_id, payload)
+    audit_service.record_audit_event(
+        db,
+        organization_id=membership.organization_id,
+        actor_id=membership.user_id,
+        action="service.created",
+        resource_type="service",
+        resource_id=svc.id,
+        details={"name": svc.name, "tier": svc.tier},
+    )
     return ServiceResponse.model_validate(svc)
 
 
@@ -49,6 +58,15 @@ def update_service(
     db: Session = Depends(get_db),
 ) -> ServiceResponse:
     svc = service_catalog.update_service(db, membership.organization_id, service_id, payload)
+    audit_service.record_audit_event(
+        db,
+        organization_id=membership.organization_id,
+        actor_id=membership.user_id,
+        action="service.updated",
+        resource_type="service",
+        resource_id=svc.id,
+        details=payload.model_dump(exclude_unset=True, mode="json"),
+    )
     return ServiceResponse.model_validate(svc)
 
 
@@ -59,3 +77,11 @@ def delete_service(
     db: Session = Depends(get_db),
 ) -> None:
     service_catalog.delete_service(db, membership.organization_id, service_id)
+    audit_service.record_audit_event(
+        db,
+        organization_id=membership.organization_id,
+        actor_id=membership.user_id,
+        action="service.deleted",
+        resource_type="service",
+        resource_id=service_id,
+    )
