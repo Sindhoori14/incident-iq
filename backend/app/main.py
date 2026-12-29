@@ -2,16 +2,31 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+import app.models  # noqa: F401
+from app.api import (
+    analytics,
+    audit,
+    auth,
+    incidents,
+    oncall,
+    organizations,
+    postmortems,
+    services,
+    status as status_api,
+    users,
+    webhooks,
+)
 from app.core.config import get_settings
 from app.core.database import Base, engine
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import RequestContextMiddleware, configure_logging
+from app.core.rate_limit import RateLimitMiddleware
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -55,6 +70,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(RateLimitMiddleware, max_requests=settings.RATE_LIMIT_REQUESTS_PER_MINUTE)
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestContextMiddleware)
 
@@ -68,6 +84,20 @@ def create_app() -> FastAPI:
             "version": settings.APP_VERSION,
             "environment": settings.APP_ENV,
         }
+
+    api_v1 = APIRouter(prefix=settings.API_V1_PREFIX)
+    api_v1.include_router(auth.router)
+    api_v1.include_router(users.router)
+    api_v1.include_router(organizations.router)
+    api_v1.include_router(services.router)
+    api_v1.include_router(incidents.router)
+    api_v1.include_router(oncall.router)
+    api_v1.include_router(postmortems.router)
+    api_v1.include_router(analytics.router)
+    api_v1.include_router(audit.router)
+    api_v1.include_router(webhooks.router)
+    api_v1.include_router(status_api.router)
+    app.include_router(api_v1)
 
     return app
 
