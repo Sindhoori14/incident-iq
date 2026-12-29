@@ -42,3 +42,63 @@ def test_viewer_cannot_mutate_and_orgs_are_isolated(client: TestClient) -> None:
     # Org Two cannot access Org One service
     cross = client.get(f"/api/v1/services/{svc_id}", headers=other_headers)
     assert cross.status_code == 404
+
+
+def test_admin_cannot_escalate_to_owner_or_remove_owner(client: TestClient) -> None:
+    owner_headers, _ = register_and_auth(client, email="boss@sec.dev", organization_name="Sec Org")
+    owner_members = client.get("/api/v1/organizations/members", headers=owner_headers).json()
+    owner_member_id = owner_members[0]["id"]
+
+    inv = client.post(
+        "/api/v1/organizations/members",
+        headers=owner_headers,
+        json={
+            "email": "admin@sec.dev",
+            "full_name": "Org Admin",
+            "role": "admin",
+            "temporary_password": "AdminPassword123!",
+        },
+    )
+    assert inv.status_code == 201
+    admin_member_id = inv.json()["id"]
+
+    admin_tok = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@sec.dev", "password": "AdminPassword123!"},
+    ).json()["access_token"]
+    admin_headers = {"Authorization": f"Bearer {admin_tok}"}
+
+    # Admin cannot self-promote to owner
+    esc = client.patch(
+        f"/api/v1/organizations/members/{admin_member_id}",
+        headers=admin_headers,
+        json={"role": "owner"},
+    )
+    assert esc.status_code == 403
+
+    # Admin cannot remove owner
+    rm = client.delete(
+        f"/api/v1/organizations/members/{owner_member_id}",
+        headers=admin_headers,
+    )
+    assert rm.status_code == 403
+
+
+def test_cross_org_assignee_and_oncall_blocked(client: TestClient) -> None:
+    h1, _ = register_and_auth(client, email="a@one.dev", organization_name="One")
+    _h2, d2 = register_and_auth(client, email="b@two.dev", organization_name="Two")
+    org2_user_id = d2["user"]["id"]
+
+    inc = client.post(
+        "/api/v1/incidents",
+        headers=h1,
+        json={"title": "Test cross org", "severity": "SEV-3", "assignee_id": org2_user_id},
+    )
+    assert inc.status_code == 404
+
+    sched = client.post(
+        "/api/v1/oncall",
+        headers=h1,
+        json={"name": "Leak attempt", "rotation_hours": 24, "member_user_ids": [org2_user_id]},
+    )
+    assert sched.status_code == 404

@@ -98,8 +98,8 @@ def update_member_role(
     )
     if not target:
         raise NotFoundError("Member not found in this organization.")
-    if target.role == OrgRole.OWNER and membership.role != OrgRole.OWNER:
-        raise ForbiddenError("Only owners can modify another owner's role.")
+    if (target.role == OrgRole.OWNER or payload.role == OrgRole.OWNER) and membership.role != OrgRole.OWNER:
+        raise ForbiddenError("Only owners can grant or modify the owner role.")
     target.role = payload.role
     db.commit()
     db.refresh(target)
@@ -132,5 +132,7 @@ def remove_member(
         raise NotFoundError("Member not found in this organization.")
     if target.id == membership.id:
         raise ForbiddenError("You cannot remove yourself from the organization.")
+    if target.role == OrgRole.OWNER and membership.role != OrgRole.OWNER:
+        raise ForbiddenError("Only owners can remove another owner.")
     db.delete(target)
     db.commit()
