@@ -16,7 +16,12 @@ from app.models.incident import (
     Service,
     TimelineEventType,
 )
-from app.schemas.incident import IncidentCreate, IncidentResponse, IncidentUpdate, TimelineEventResponse
+from app.schemas.incident import (
+    IncidentCreate,
+    IncidentResponse,
+    IncidentUpdate,
+    TimelineEventResponse,
+)
 from app.services.sla_engine import compute_sla_deadlines, evaluate_sla_breaches
 from app.services.state_machine import validate_transition
 
