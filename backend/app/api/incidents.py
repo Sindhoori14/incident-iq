@@ -16,7 +16,7 @@ from app.schemas.incident import (
     TimelineCommentCreate,
     TimelineEventResponse,
 )
-from app.services import incident_service
+from app.services import audit_service, incident_service
 
 router = APIRouter(prefix="/incidents", tags=["Incidents"])
 
@@ -71,6 +71,15 @@ def create_incident(
     db: Session = Depends(get_db),
 ) -> IncidentResponse:
     inc = incident_service.create_incident(db, membership.organization_id, payload, membership.user_id)
+    audit_service.record_audit_event(
+        db,
+        organization_id=membership.organization_id,
+        actor_id=membership.user_id,
+        action="incident.created",
+        resource_type="incident",
+        resource_id=inc.id,
+        details={"key": inc.incident_key, "severity": inc.severity.value},
+    )
     return incident_service.serialize_incident(db, inc)
 
 
@@ -104,8 +113,18 @@ def delete_incident(
     db: Session = Depends(get_db),
 ) -> None:
     inc = incident_service.get_incident_or_404(db, membership.organization_id, incident_id)
+    inc_key = inc.incident_key
     db.delete(inc)
     db.commit()
+    audit_service.record_audit_event(
+        db,
+        organization_id=membership.organization_id,
+        actor_id=membership.user_id,
+        action="incident.deleted",
+        resource_type="incident",
+        resource_id=incident_id,
+        details={"key": inc_key},
+    )
 
 
 @router.post("/{incident_id}/transition", response_model=IncidentResponse)
@@ -122,6 +141,15 @@ def transition_incident(
         payload.status,
         membership.user_id,
         payload.message,
+    )
+    audit_service.record_audit_event(
+        db,
+        organization_id=membership.organization_id,
+        actor_id=membership.user_id,
+        action="incident.transitioned",
+        resource_type="incident",
+        resource_id=inc.id,
+        details={"key": inc.incident_key, "status": payload.status.value},
     )
     return incident_service.serialize_incident(db, inc)
 
@@ -164,6 +192,15 @@ def escalate_incident(
 ) -> IncidentResponse:
     inc = incident_service.escalate_incident(
         db, membership.organization_id, incident_id, membership.user_id
+    )
+    audit_service.record_audit_event(
+        db,
+        organization_id=membership.organization_id,
+        actor_id=membership.user_id,
+        action="incident.escalated",
+        resource_type="incident",
+        resource_id=inc.id,
+        details={"key": inc.incident_key, "severity": inc.severity.value},
     )
     return incident_service.serialize_incident(db, inc)
 
