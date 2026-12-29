@@ -8,6 +8,7 @@ from app.models.incident import IncidentSeverity, IncidentStatus
 from app.schemas.incident import (
     IncidentCreate,
     IncidentResponse,
+    IncidentTransitionRequest,
     IncidentUpdate,
     PaginatedIncidentsResponse,
 )
@@ -88,3 +89,33 @@ def delete_incident(
     inc = incident_service.get_incident_or_404(db, membership.organization_id, incident_id)
     db.delete(inc)
     db.commit()
+
+
+@router.post("/{incident_id}/transition", response_model=IncidentResponse)
+def transition_incident(
+    incident_id: str,
+    payload: IncidentTransitionRequest,
+    membership: Membership = Depends(require_roles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.RESPONDER)),
+    db: Session = Depends(get_db),
+) -> IncidentResponse:
+    inc = incident_service.transition_incident(
+        db,
+        membership.organization_id,
+        incident_id,
+        payload.status,
+        membership.user_id,
+        payload.message,
+    )
+    return incident_service.serialize_incident(db, inc)
+
+
+@router.post("/{incident_id}/acknowledge", response_model=IncidentResponse)
+def acknowledge_incident(
+    incident_id: str,
+    membership: Membership = Depends(require_roles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.RESPONDER)),
+    db: Session = Depends(get_db),
+) -> IncidentResponse:
+    inc = incident_service.acknowledge_incident(
+        db, membership.organization_id, incident_id, membership.user_id
+    )
+    return incident_service.serialize_incident(db, inc)
