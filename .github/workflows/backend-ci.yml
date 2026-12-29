@@ -1,0 +1,38 @@
+name: Backend CI
+
+on:
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements-dev.txt
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Run Ruff lint
+        run: |
+          if [ -d app ]; then ruff check app; fi
+          if [ -d tests ]; then ruff check tests; fi
+      - name: Run Pytest
+        run: |
+          if [ -d tests ]; then pytest; else echo "No backend tests yet"; fi
+        env:
+          APP_ENV: test
+          DATABASE_URL: sqlite:///./test_ci.db
+          JWT_SECRET_KEY: ci-only-secret-key-for-automated-testing-123456
