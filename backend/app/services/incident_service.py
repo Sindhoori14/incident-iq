@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import NotFoundError
-from app.models.identity import User
+from app.core.exceptions import NotFoundError, ValidationAppError
+from app.models.identity import Membership, User
 from app.models.incident import (
     Incident,
     IncidentSeverity,
@@ -103,6 +103,15 @@ def create_incident(
         )
         if not svc:
             raise NotFoundError("Referenced service not found in this organization.")
+    if payload.assignee_id:
+        member = db.scalar(
+            select(Membership).where(
+                Membership.user_id == payload.assignee_id,
+                Membership.organization_id == org_id,
+            )
+        )
+        if not member:
+            raise NotFoundError("Assignee is not a member of this organization.")
 
     now = datetime.now(UTC)
     ack_due, resolve_due = compute_sla_deadlines(payload.severity, now)
@@ -191,6 +200,12 @@ def update_incident(
     incident = get_incident_or_404(db, org_id, incident_id)
     old_severity = incident.severity
     data = payload.model_dump(exclude_unset=True)
+    if data.get("service_id"):
+        svc = db.scalar(
+            select(Service).where(Service.id == data["service_id"], Service.organization_id == org_id)
+        )
+        if not svc:
+            raise NotFoundError("Referenced service not found in this organization.")
     for field, value in data.items():
         setattr(incident, field, value)
 
@@ -276,10 +291,16 @@ def assign_incident(
     incident.assignee_id = assignee_id
     target_name = "Unassigned"
     if assignee_id:
+        member = db.scalar(
+            select(Membership).where(
+                Membership.user_id == assignee_id,
+                Membership.organization_id == org_id,
+            )
+        )
+        if not member:
+            raise NotFoundError("Assignee is not a member of this organization.")
         user = db.get(User, assignee_id)
-        if not user:
-            raise NotFoundError("Assignee user not found.")
-        target_name = user.full_name
+        target_name = user.full_name if user else "Unknown" 
     note = message.strip() if message else f"Assigned to {target_name}."
     db.add(
         IncidentTimelineEvent(
@@ -296,6 +317,8 @@ def assign_incident(
 
 def escalate_incident(db: Session, org_id: str, incident_id: str, actor_id: str) -> Incident:
     incident = get_incident_or_404(db, org_id, incident_id)
+    if incident.status == IncidentStatus.RESOLVED:
+        raise ValidationAppError("Cannot escalate a resolved incident. Reopen it first.")
     idx = SEVERITY_ORDER.index(incident.severity)
     if idx < len(SEVERITY_ORDER) - 1:
         old = incident.severity
@@ -392,15 +415,18 @@ def export_incidents_csv(db: Session, org_id: str) -> str:
         "ack_breached",
         "resolve_breached",
     ])
+    def _safe_csv(val: str) -> str:
+        return f"'{val}" if val and val[0] in ("=", "+", "-", "@", "\t", "\r") else val
+
     for inc in incidents:
         data = serialize_incident(db, inc)
         writer.writerow([
             data.incident_key,
-            data.title,
+            _safe_csv(data.title),
             data.severity.value,
             data.status.value,
-            data.service_name or "",
-            data.assignee_name or "",
+            _safe_csv(data.service_name or ""),
+            _safe_csv(data.assignee_name or ""),
             data.source,
             data.created_at.isoformat(),
             data.acknowledged_at.isoformat() if data.acknowledged_at else "",

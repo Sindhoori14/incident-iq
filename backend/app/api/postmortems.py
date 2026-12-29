@@ -146,6 +146,15 @@ def add_action_item(
     db: Session = Depends(get_db),
 ) -> ActionItemResponse:
     pm = _get_or_404(db, membership.organization_id, postmortem_id)
+    if payload.owner_id:
+        owner_mem = db.scalar(
+            select(Membership).where(
+                Membership.user_id == payload.owner_id,
+                Membership.organization_id == membership.organization_id,
+            )
+        )
+        if not owner_mem:
+            raise NotFoundError("Action item owner is not a member of this organization.")
     item = ActionItem(
         postmortem_id=pm.id,
         title=payload.title.strip(),
@@ -172,7 +181,17 @@ def update_action_item(
     )
     if not item:
         raise NotFoundError("Action item not found.")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if updates.get("owner_id"):
+        owner_mem = db.scalar(
+            select(Membership).where(
+                Membership.user_id == updates["owner_id"],
+                Membership.organization_id == membership.organization_id,
+            )
+        )
+        if not owner_mem:
+            raise NotFoundError("Action item owner is not a member of this organization.")
+    for field, value in updates.items():
         setattr(item, field, value)
     db.commit()
     db.refresh(item)

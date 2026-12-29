@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError
-from app.models.identity import User
+from app.models.identity import Membership, User
 from app.models.operations import OnCallRotation, OnCallSchedule
 from app.schemas.oncall import (
     OnCallScheduleCreate,
@@ -68,7 +68,24 @@ def serialize_schedule(db: Session, schedule: OnCallSchedule) -> OnCallScheduleR
     )
 
 
+def _validate_org_members(db: Session, org_id: str, user_ids: list[str]) -> None:
+    if not user_ids:
+        return
+    valid_ids = set(
+        db.scalars(
+            select(Membership.user_id).where(
+                Membership.organization_id == org_id,
+                Membership.user_id.in_(user_ids),
+            )
+        ).all()
+    )
+    missing = [uid for uid in user_ids if uid not in valid_ids]
+    if missing:
+        raise NotFoundError("One or more rotation members do not belong to this organization.")
+
+
 def create_schedule(db: Session, org_id: str, payload: OnCallScheduleCreate) -> OnCallSchedule:
+    _validate_org_members(db, org_id, payload.member_user_ids)
     schedule = OnCallSchedule(
         organization_id=org_id,
         name=payload.name.strip(),
@@ -101,6 +118,7 @@ def update_schedule(
     for field, value in data.items():
         setattr(schedule, field, value)
     if member_ids is not None:
+        _validate_org_members(db, org_id, member_ids)
         existing = list(
             db.scalars(select(OnCallRotation).where(OnCallRotation.schedule_id == schedule.id)).all()
         )
