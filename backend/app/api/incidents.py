@@ -6,6 +6,7 @@ from app.core.database import get_db
 from app.models.identity import Membership, OrgRole
 from app.models.incident import IncidentSeverity, IncidentStatus
 from app.schemas.incident import (
+    IncidentAssignRequest,
     IncidentCreate,
     IncidentResponse,
     IncidentTransitionRequest,
@@ -116,6 +117,36 @@ def acknowledge_incident(
     db: Session = Depends(get_db),
 ) -> IncidentResponse:
     inc = incident_service.acknowledge_incident(
+        db, membership.organization_id, incident_id, membership.user_id
+    )
+    return incident_service.serialize_incident(db, inc)
+
+
+@router.post("/{incident_id}/assign", response_model=IncidentResponse)
+def assign_incident(
+    incident_id: str,
+    payload: IncidentAssignRequest,
+    membership: Membership = Depends(require_roles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.RESPONDER)),
+    db: Session = Depends(get_db),
+) -> IncidentResponse:
+    inc = incident_service.assign_incident(
+        db,
+        membership.organization_id,
+        incident_id,
+        payload.assignee_id,
+        membership.user_id,
+        payload.message,
+    )
+    return incident_service.serialize_incident(db, inc)
+
+
+@router.post("/{incident_id}/escalate", response_model=IncidentResponse)
+def escalate_incident(
+    incident_id: str,
+    membership: Membership = Depends(require_roles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.RESPONDER)),
+    db: Session = Depends(get_db),
+) -> IncidentResponse:
+    inc = incident_service.escalate_incident(
         db, membership.organization_id, incident_id, membership.user_id
     )
     return incident_service.serialize_incident(db, inc)
