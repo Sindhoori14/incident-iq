@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -38,6 +38,16 @@ class Settings(BaseSettings):
         if lowered not in allowed:
             raise ValueError(f"APP_ENV must be one of {sorted(allowed)}")
         return lowered
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        if self.APP_ENV == "production" and (
+            "dev-only" in self.JWT_SECRET_KEY or len(self.JWT_SECRET_KEY) < 32
+        ):
+            raise ValueError(
+                "JWT_SECRET_KEY must be set to a strong secret (>=32 chars) in production."
+            )
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

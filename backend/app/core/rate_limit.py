@@ -44,6 +44,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
 
         bucket.append(now)
+        if len(self._hits) > 1000:
+            stale = [ip for ip, dq in self._hits.items() if not dq or dq[-1] < window_start]
+            for ip in stale:
+                del self._hits[ip]
         response = await call_next(request)
         response.headers["X-RateLimit-Limit"] = str(self.max_requests)
         response.headers["X-RateLimit-Remaining"] = str(max(0, self.max_requests - len(bucket)))
