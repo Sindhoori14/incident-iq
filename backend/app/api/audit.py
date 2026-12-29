@@ -23,15 +23,20 @@ def list_audit_logs(
     if action:
         stmt = stmt.where(AuditLog.action.ilike(f"%{action.strip()}%"))
     logs = list(db.scalars(stmt.order_by(AuditLog.created_at.desc()).limit(limit)).all())
+    actor_ids = {entry.actor_id for entry in logs if entry.actor_id}
+    actor_map = (
+        dict(db.execute(select(User.id, User.full_name).where(User.id.in_(actor_ids))).all())
+        if actor_ids
+        else {}
+    )
     result: list[dict[str, Any]] = []
     for entry in logs:
-        actor = db.get(User, entry.actor_id) if entry.actor_id else None
         result.append({
             "id": entry.id,
             "action": entry.action,
             "resource_type": entry.resource_type,
             "resource_id": entry.resource_id,
-            "actor_name": actor.full_name if actor else "System",
+            "actor_name": actor_map.get(entry.actor_id, "System") if entry.actor_id else "System",
             "details_json": entry.details_json,
             "created_at": entry.created_at.isoformat(),
         })
