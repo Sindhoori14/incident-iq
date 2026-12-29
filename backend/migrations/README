@@ -1,0 +1,3 @@
+Alembic database migration environment for IncidentIQ.
+
+Run `alembic upgrade head` from `backend/` to apply migrations.
