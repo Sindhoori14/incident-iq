@@ -1,0 +1,55 @@
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_membership, require_roles
+from app.core.database import get_db
+from app.models.identity import Membership, OrgRole
+from app.models.incident import IncidentSeverity, IncidentStatus
+from app.schemas.incident import (
+    IncidentCreate,
+    IncidentResponse,
+    PaginatedIncidentsResponse,
+)
+from app.services import incident_service
+
+router = APIRouter(prefix="/incidents", tags=["Incidents"])
+
+
+@router.get("", response_model=PaginatedIncidentsResponse)
+def list_incidents(
+    status_filter: IncidentStatus | None = Query(default=None, alias="status"),
+    severity_filter: IncidentSeverity | None = Query(default=None, alias="severity"),
+    service_id: str | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=120),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    membership: Membership = Depends(get_current_membership),
+    db: Session = Depends(get_db),
+) -> PaginatedIncidentsResponse:
+    items, total, total_pages = incident_service.list_incidents_paginated(
+        db,
+        membership.organization_id,
+        status_filter=status_filter,
+        severity_filter=severity_filter,
+        service_id=service_id,
+        search=search,
+        page=page,
+        page_size=page_size,
+    )
+    return PaginatedIncidentsResponse(
+        items=[incident_service.serialize_incident(db, inc) for inc in items],
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=total_pages,
+    )
+
+
+@router.post("", response_model=IncidentResponse, status_code=status.HTTP_201_CREATED)
+def create_incident(
+    payload: IncidentCreate,
+    membership: Membership = Depends(require_roles(OrgRole.OWNER, OrgRole.ADMIN, OrgRole.RESPONDER)),
+    db: Session = Depends(get_db),
+) -> IncidentResponse:
+    inc = incident_service.create_incident(db, membership.organization_id, payload, membership.user_id)
+    return incident_service.serialize_incident(db, inc)
