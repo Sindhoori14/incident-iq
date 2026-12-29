@@ -56,7 +56,7 @@ def list_incidents(
         page_size=page_size,
     )
     return PaginatedIncidentsResponse(
-        items=[incident_service.serialize_incident(db, inc) for inc in items],
+        items=incident_service.serialize_incidents_batch(db, items),
         total=total,
         page=page,
         page_size=page_size,

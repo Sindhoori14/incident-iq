@@ -4,6 +4,7 @@ import math
 from datetime import UTC, datetime
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError, ValidationAppError
@@ -42,14 +43,22 @@ def _next_incident_key(db: Session, org_id: str) -> str:
     return candidate
 
 
-def serialize_incident(db: Session, incident: Incident) -> IncidentResponse:
-    service_name = None
-    if incident.service_id:
-        svc = db.get(Service, incident.service_id)
+def serialize_incident(
+    db: Session,
+    incident: Incident,
+    *,
+    service_map: dict[str, str] | None = None,
+    user_map: dict[str, str] | None = None,
+) -> IncidentResponse:
+    if service_map is not None:
+        service_name = service_map.get(incident.service_id) if incident.service_id else None
+    else:
+        svc = db.get(Service, incident.service_id) if incident.service_id else None
         service_name = svc.name if svc else None
-    assignee_name = None
-    if incident.assignee_id:
-        assignee = db.get(User, incident.assignee_id)
+    if user_map is not None:
+        assignee_name = user_map.get(incident.assignee_id) if incident.assignee_id else None
+    else:
+        assignee = db.get(User, incident.assignee_id) if incident.assignee_id else None
         assignee_name = assignee.full_name if assignee else None
     breaches = evaluate_sla_breaches(
         incident.sla_ack_due_at,
@@ -80,6 +89,23 @@ def serialize_incident(db: Session, incident: Incident) -> IncidentResponse:
         created_at=incident.created_at,
         updated_at=incident.updated_at,
     )
+
+
+def serialize_incidents_batch(db: Session, incidents: list[Incident]) -> list[IncidentResponse]:
+    """Serialize a list of incidents with batched service and user lookups (avoids N+1 queries)."""
+    service_ids = {i.service_id for i in incidents if i.service_id}
+    user_ids = {i.assignee_id for i in incidents if i.assignee_id}
+    svc_map = (
+        dict(db.execute(select(Service.id, Service.name).where(Service.id.in_(service_ids))).all())
+        if service_ids
+        else {}
+    )
+    usr_map = (
+        dict(db.execute(select(User.id, User.full_name).where(User.id.in_(user_ids))).all())
+        if user_ids
+        else {}
+    )
+    return [serialize_incident(db, inc, service_map=svc_map, user_map=usr_map) for inc in incidents]
 
 
 def get_incident_or_404(db: Session, org_id: str, incident_id: str) -> Incident:
@@ -115,35 +141,42 @@ def create_incident(
 
     now = datetime.now(UTC)
     ack_due, resolve_due = compute_sla_deadlines(payload.severity, now)
-    incident = Incident(
-        organization_id=org_id,
-        service_id=payload.service_id,
-        incident_key=_next_incident_key(db, org_id),
-        title=payload.title.strip(),
-        description=payload.description.strip(),
-        severity=payload.severity,
-        status=IncidentStatus.INVESTIGATING,
-        source=payload.source,
-        created_by_id=actor_id,
-        assignee_id=payload.assignee_id,
-        sla_ack_due_at=ack_due,
-        sla_resolve_due_at=resolve_due,
-        created_at=now,
-        updated_at=now,
-    )
-    db.add(incident)
-    db.flush()
-    db.add(
-        IncidentTimelineEvent(
-            incident_id=incident.id,
-            author_id=actor_id,
-            event_type=TimelineEventType.CREATED,
-            message=f"Incident opened with severity {payload.severity.value}.",
+    last_error: Exception | None = None
+    for _attempt in range(5):
+        incident = Incident(
+            organization_id=org_id,
+            service_id=payload.service_id,
+            incident_key=_next_incident_key(db, org_id),
+            title=payload.title.strip(),
+            description=payload.description.strip(),
+            severity=payload.severity,
+            status=IncidentStatus.INVESTIGATING,
+            source=payload.source,
+            created_by_id=actor_id,
+            assignee_id=payload.assignee_id,
+            sla_ack_due_at=ack_due,
+            sla_resolve_due_at=resolve_due,
+            created_at=now,
+            updated_at=now,
         )
-    )
-    db.commit()
-    db.refresh(incident)
-    return incident
+        db.add(incident)
+        try:
+            db.flush()
+            db.add(
+                IncidentTimelineEvent(
+                    incident_id=incident.id,
+                    author_id=actor_id,
+                    event_type=TimelineEventType.CREATED,
+                    message=f"Incident opened with severity {payload.severity.value}.",
+                )
+            )
+            db.commit()
+            db.refresh(incident)
+            return incident
+        except IntegrityError as exc:
+            db.rollback()
+            last_error = exc
+    raise ValidationAppError("Could not allocate a unique incident key.") from last_error
 
 
 def list_incidents_paginated(
@@ -351,15 +384,20 @@ def list_timeline(db: Session, org_id: str, incident_id: str) -> list[TimelineEv
             .order_by(IncidentTimelineEvent.created_at.asc())
         ).all()
     )
+    author_ids = {ev.author_id for ev in events if ev.author_id}
+    author_map = (
+        dict(db.execute(select(User.id, User.full_name).where(User.id.in_(author_ids))).all())
+        if author_ids
+        else {}
+    )
     result: list[TimelineEventResponse] = []
     for ev in events:
-        author = db.get(User, ev.author_id) if ev.author_id else None
         result.append(
             TimelineEventResponse(
                 id=ev.id,
                 incident_id=ev.incident_id,
                 author_id=ev.author_id,
-                author_name=author.full_name if author else "System",
+                author_name=author_map.get(ev.author_id, "System") if ev.author_id else "System",
                 event_type=ev.event_type,
                 message=ev.message,
                 created_at=ev.created_at,
@@ -418,8 +456,7 @@ def export_incidents_csv(db: Session, org_id: str) -> str:
     def _safe_csv(val: str) -> str:
         return f"'{val}" if val and val[0] in ("=", "+", "-", "@", "\t", "\r") else val
 
-    for inc in incidents:
-        data = serialize_incident(db, inc)
+    for data in serialize_incidents_batch(db, incidents):
         writer.writerow([
             data.incident_key,
             _safe_csv(data.title),
