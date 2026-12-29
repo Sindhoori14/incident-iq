@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Query, status
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_membership, require_roles
@@ -18,6 +19,19 @@ from app.schemas.incident import (
 from app.services import incident_service
 
 router = APIRouter(prefix="/incidents", tags=["Incidents"])
+
+
+@router.get("/export/csv")
+def export_csv(
+    membership: Membership = Depends(get_current_membership),
+    db: Session = Depends(get_db),
+) -> Response:
+    csv_text = incident_service.export_incidents_csv(db, membership.organization_id)
+    return Response(
+        content=csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="incidentiq-incidents.csv"'},
+    )
 
 
 @router.get("", response_model=PaginatedIncidentsResponse)
